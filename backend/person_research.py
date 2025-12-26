@@ -52,8 +52,10 @@ def extract_domain(company_website: str | None) -> str | None:
 # ---------------- Apollo Person Enrichment ----------------
 def fetch_person_from_apollo(
     person_name: str,
+    email: str | None = None,
     job_title: str | None = None,
     company_name: str | None = None,
+    company_domain: str | None = None,
     company_website: str | None = None
 ) -> dict | None:
     logging.info(f"Fetching Apollo person enrichment for: {person_name}")
@@ -64,11 +66,19 @@ def fetch_person_from_apollo(
         "reveal_phone_number": False
     }
 
-    domain = extract_domain(company_website)
-    if domain:
-        payload["domain"] = domain
-    elif company_name:
-        payload["organization_name"] = company_name
+    # Email is the strongest matching signal
+    if email:
+        payload["email"] = email
+
+    # Domain resolution: prefer company_domain, then extract from website
+    if company_domain:
+        payload["domain"] = company_domain
+    else:
+        domain = extract_domain(company_website)
+        if domain:
+            payload["domain"] = domain
+        elif company_name:
+            payload["organization_name"] = company_name
 
     if job_title:
         payload["title"] = job_title  # helps matching (optional)
@@ -140,24 +150,34 @@ Person Data:
 # ---------------- ✅ MAIN FUNCTION USED BY BACKEND ----------------
 def run_person_research(
     person_name: str,
+    email: str | None = None,
     job_title: str | None = None,
     company_name: str | None = None,
+    company_domain: str | None = None,
     company_website: str | None = None
-):
+) -> dict:
     """
     Backend entry point for person research.
 
     Uses:
     - Apollo People Match for enrichment
-    - OpenAI GPT-4o mini for summarization
+    - OpenAI GPT-3.5-turbo for summarization
+    
+    Returns:
+        dict: {
+            "summary": str,       # Generated person summary
+            "linkedin_url": str   # LinkedIn profile URL (if found)
+        }
     """
 
     logging.info(f"Starting person research for: {person_name}")
 
     person = fetch_person_from_apollo(
         person_name=person_name,
+        email=email,
         job_title=job_title,
         company_name=company_name,
+        company_domain=company_domain,
         company_website=company_website
     )
 
@@ -166,5 +186,17 @@ def run_person_research(
         person_input=f"{person_name} {job_title or ''} {company_name or ''}".strip()
     )
 
+    # Extract LinkedIn URL from Apollo response
+    linkedin_url = None
+    if person:
+        linkedin_url = person.get("linkedin_url")
+        # Normalize LinkedIn URL if present
+        if linkedin_url and not linkedin_url.startswith("http"):
+            linkedin_url = f"https://{linkedin_url}"
+
     logging.info("Person research completed successfully")
-    return summary
+    
+    return {
+        "summary": summary,
+        "linkedin_url": linkedin_url
+    }

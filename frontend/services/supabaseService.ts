@@ -8,21 +8,22 @@ const supabaseKey = import.meta.env.VITE_SUPABASE_ANON_KEY || '';
 export const supabase = createClient(supabaseUrl, supabaseKey);
 
 /**
- * Fetch company research by company_id (UUID)
+ * Fetch company details by company_id (UUID)
  */
 const fetchCompanyById = async (companyId: string) => {
   try {
     const { data, error } = await supabase
-      .from('company_research_records')
-      .select('id, company_name, company_domain, company_website, company_research_summary, last_researched_at')
-      .eq('id', companyId);
+      .from('companies')
+      .select('id, company_name, domain, website, address')
+      .eq('id', companyId)
+      .single();
     
     if (error) {
       console.error('Error fetching company by id:', error);
       return null;
     }
     
-    return data && data.length > 0 ? data[0] : null;
+    return data;
   } catch (err) {
     console.error('Exception fetching company:', err);
     return null;
@@ -30,87 +31,136 @@ const fetchCompanyById = async (companyId: string) => {
 };
 
 /**
- * Fetch company research by company_name
+ * Fetch company research by company_id
  */
-const fetchCompanyByName = async (companyName: string) => {
+const fetchCompanyResearchById = async (companyId: string) => {
   try {
     const { data, error } = await supabase
-      .from('company_research_records')
-      .select('id, company_name, company_domain, company_website, company_research_summary, last_researched_at')
-      .eq('company_name', companyName);
+      .from('company_research')
+      .select('id, company_id, research_summary, products_services, researched_at, last_updated_at')
+      .eq('company_id', companyId)
+      .single();
     
     if (error) {
-      console.error('Error fetching company by name:', error);
+      console.error('Error fetching company research:', error);
       return null;
     }
     
-    return data && data.length > 0 ? data[0] : null;
+    return data;
   } catch (err) {
-    console.error('Exception fetching company by name:', err);
+    console.error('Exception fetching company research:', err);
     return null;
   }
 };
 
 /**
- * Fetch the latest research result from Supabase
+ * Fetch person research by contact_id
  */
-export const fetchResearchResults = async (id?: string): Promise<ResearchData | null> => {
-  // Get the latest lead with research data
-  const { data: leads, error: leadError } = await supabase
-    .from('leadq_profile_records')
-    .select('*')
-    .order('id', { ascending: false })
+const fetchPersonResearchByContactId = async (contactId: string) => {
+  try {
+    const { data, error } = await supabase
+      .from('person_research')
+      .select('id, contact_id, research_summary, linkedin_profile, researched_at, last_updated_at')
+      .eq('contact_id', contactId)
+      .single();
+    
+    if (error) {
+      console.error('Error fetching person research:', error);
+      return null;
+    }
+    
+    return data;
+  } catch (err) {
+    console.error('Exception fetching person research:', err);
+    return null;
+  }
+};
+
+/**
+ * Fetch contact emails
+ */
+const fetchContactEmails = async (contactId: string) => {
+  try {
+    const { data, error } = await supabase
+      .from('contact_emails')
+      .select('email, email_type, is_primary')
+      .eq('contact_id', contactId)
+      .order('is_primary', { ascending: false });
+    
+    if (error) {
+      console.error('Error fetching contact emails:', error);
+      return [];
+    }
+    
+    return data || [];
+  } catch (err) {
+    console.error('Exception fetching contact emails:', err);
+    return [];
+  }
+};
+
+/**
+ * Fetch the latest contact with research data from Supabase
+ */
+export const fetchResearchResults = async (): Promise<ResearchData | null> => {
+  // Get the latest contact
+  const { data: contacts, error: contactError } = await supabase
+    .from('contacts_scanning')
+    .select('id, full_name, job_title, company_id, address, event_type, scanned_at')
+    .order('scanned_at', { ascending: false })
     .limit(1);
 
-  if (leadError) {
-    console.error('Error fetching lead:', leadError);
-    throw leadError;
+  if (contactError) {
+    console.error('Error fetching contact:', contactError);
+    throw contactError;
   }
 
-  if (!leads || leads.length === 0) {
-    console.log('No leads found');
+  if (!contacts || contacts.length === 0) {
+    console.log('No contacts found');
     return null;
   }
 
-  const lead = leads[0];
-  console.log('Lead fetched:', lead);
+  const contact = contacts[0];
+  console.log('Contact fetched:', contact);
 
-  // Get company data
-  let companyData = null;
+  // Get person research
+  const personResearch = await fetchPersonResearchByContactId(contact.id);
+  console.log('Person research:', personResearch);
+
+  // Get company and company research
+  let company = null;
+  let companyResearch = null;
   
-  // First try by company_id if available
-  if (lead.company_id) {
-    console.log('Attempting to fetch company by id:', lead.company_id);
-    companyData = await fetchCompanyById(lead.company_id);
-  }
-  
-  // Fallback to company_name if no company_id or fetch failed
-  if (!companyData && lead.company_name) {
-    console.log('Attempting to fetch company by name:', lead.company_name);
-    companyData = await fetchCompanyByName(lead.company_name);
+  if (contact.company_id) {
+    company = await fetchCompanyById(contact.company_id);
+    companyResearch = await fetchCompanyResearchById(contact.company_id);
+    console.log('Company:', company);
+    console.log('Company research:', companyResearch);
   }
 
-  console.log('Company data:', companyData);
+  // Get primary email
+  const emails = await fetchContactEmails(contact.id);
+  const primaryEmail = emails.find(e => e.is_primary)?.email || emails[0]?.email || '';
 
   // Format response for frontend
   const result: ResearchData = {
-    id: String(lead.id),
+    id: contact.id,
     professional: {
-      name: lead.person_name || '',
-      role: lead.job_title || '',
+      name: contact.full_name || '',
+      role: contact.job_title || '',
       industry: '',
-      summary: lead.person_research_summary || 'No research available yet.',
+      summary: personResearch?.research_summary || 'No research available yet.',
       keyInsights: [],
       metrics: [],
-      lastUpdated: lead.updated_at || new Date().toISOString()
+      lastUpdated: personResearch?.last_updated_at || contact.scanned_at || new Date().toISOString()
     },
     company: {
-      name: companyData?.company_name || lead.company_name || '',
+      name: company?.company_name || '',
       industry: '',
-      summary: companyData?.company_research_summary || 'No research available yet.',
+      summary: companyResearch?.research_summary || 'No research available yet.',
       keyInsights: [],
       metrics: [],
-      lastUpdated: companyData?.last_researched_at || new Date().toISOString()
+      lastUpdated: companyResearch?.last_updated_at || new Date().toISOString()
     }
   };
 
@@ -119,69 +169,72 @@ export const fetchResearchResults = async (id?: string): Promise<ResearchData | 
 };
 
 /**
- * Fetch a specific lead by ID
+ * Fetch a specific contact by ID with full profile
  */
-export const fetchLeadById = async (leadId: number): Promise<ResearchData | null> => {
-  const { data: lead, error: leadError } = await supabase
-    .from('leadq_profile_records')
-    .select('*')
-    .eq('id', leadId)
+export const fetchContactById = async (contactId: string): Promise<ResearchData | null> => {
+  const { data: contact, error: contactError } = await supabase
+    .from('contacts_scanning')
+    .select('id, full_name, job_title, company_id, address, event_type, scanned_at')
+    .eq('id', contactId)
     .single();
 
-  if (leadError || !lead) {
+  if (contactError || !contact) {
+    console.error('Error fetching contact:', contactError);
     return null;
   }
 
-  let companyData = null;
-  if (lead.company_id) {
-    const { data: company } = await supabase
-      .from('company_research_records')
-      .select('*')
-      .eq('id', lead.company_id)
-      .single();
-    companyData = company;
+  // Get person research
+  const personResearch = await fetchPersonResearchByContactId(contact.id);
+
+  // Get company and company research
+  let company = null;
+  let companyResearch = null;
+  
+  if (contact.company_id) {
+    company = await fetchCompanyById(contact.company_id);
+    companyResearch = await fetchCompanyResearchById(contact.company_id);
   }
 
   return {
-    id: String(lead.id),
+    id: contact.id,
     professional: {
-      name: lead.person_name || '',
-      role: lead.job_title || '',
+      name: contact.full_name || '',
+      role: contact.job_title || '',
       industry: '',
-      summary: lead.person_research_summary || 'No research available yet.',
+      summary: personResearch?.research_summary || 'No research available yet.',
       keyInsights: [],
       metrics: [],
-      lastUpdated: lead.updated_at || new Date().toISOString()
+      lastUpdated: personResearch?.last_updated_at || contact.scanned_at || new Date().toISOString()
     },
     company: {
-      name: lead.company_name || '',
+      name: company?.company_name || '',
       industry: '',
-      summary: companyData?.company_research_summary || 'No research available yet.',
+      summary: companyResearch?.research_summary || 'No research available yet.',
       keyInsights: [],
       metrics: [],
-      lastUpdated: companyData?.last_researched_at || new Date().toISOString()
+      lastUpdated: companyResearch?.last_updated_at || new Date().toISOString()
     }
   };
 };
 
 /**
- * Subscribe to real-time changes on the leads table
+ * Subscribe to real-time changes on the contacts_scanning table
  */
-export const subscribeToLeadChanges = (
+export const subscribeToContactChanges = (
   onInsert: (payload: any) => void,
   onUpdate: (payload: any) => void
 ): RealtimeChannel => {
   const channel = supabase
-    .channel('leadq_profile_records_changes')
+    .channel('contacts_scanning_changes')
     .on(
       'postgres_changes',
       {
         event: 'INSERT',
         schema: 'public',
-        table: 'leadq_profile_records'
+        table: 'contacts_scanning'
       },
       (payload) => {
-        console.log('New lead inserted:', payload);
+        console.log('New contact inserted:', payload);
         onInsert(payload);
       }
     )
@@ -190,10 +243,48 @@ export const subscribeToLeadChanges = (
       {
         event: 'UPDATE',
         schema: 'public',
-        table: 'leadq_profile_records'
+        table: 'contacts_scanning'
       },
       (payload) => {
-        console.log('Lead updated:', payload);
+        console.log('Contact updated:', payload);
+        onUpdate(payload);
+      }
+    )
+    .subscribe();
+
+  return channel;
+};
+
+/**
+ * Subscribe to real-time changes on person_research table
+ */
+export const subscribeToPersonResearchChanges = (
+  onInsert: (payload: any) => void,
+  onUpdate: (payload: any) => void
+): RealtimeChannel => {
+  const channel = supabase
+    .channel('person_research_changes')
+    .on(
+      'postgres_changes',
+      {
+        event: 'INSERT',
+        schema: 'public',
+        table: 'person_research'
+      },
+      (payload) => {
+        console.log('Person research inserted:', payload);
+        onInsert(payload);
+      }
+    )
+    .on(
+      'postgres_changes',
+      {
+        event: 'UPDATE',
+        schema: 'public',
+        table: 'person_research'
+      },
+      (payload) => {
+        console.log('Person research updated:', payload);
         onUpdate(payload);
       }
     )
@@ -208,3 +299,6 @@ export const subscribeToLeadChanges = (
 export const unsubscribeFromChanges = (channel: RealtimeChannel): void => {
   supabase.removeChannel(channel);
 };
+
+// Keep old function name for backward compatibility
+export const subscribeToLeadChanges = subscribeToContactChanges;

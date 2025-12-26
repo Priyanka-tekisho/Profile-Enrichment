@@ -1,7 +1,7 @@
 import React, { useEffect, useState, useCallback, useRef } from 'react';
 import { User, Building2, AlertCircle, Loader2 } from 'lucide-react';
-import { subscribeToLeadChanges, unsubscribeFromChanges } from './services/supabaseService';
-import { runResearchForLead, checkResearchStatus, getLatestResearch } from './services/apiService';
+import { subscribeToLeadChanges, unsubscribeFromChanges, subscribeToPersonResearchChanges } from './services/supabaseService';
+import { checkResearchStatus, getLatestResearch, runPersonResearch, runCompanyResearch } from './services/apiService';
 import { ResearchData, LoadingState } from './types';
 import ResultCard from './components/ResultCard';
 import SkeletonCard from './components/SkeletonCard';
@@ -47,13 +47,13 @@ const App: React.FC = () => {
   }, [data]);
 
   // Poll for research completion
-  const pollForResearchCompletion = useCallback(async (leadId: number, maxAttempts = 30) => {
+  const pollForResearchCompletion = useCallback(async (contactId: string, maxAttempts = 30) => {
     setResearchInProgress(true);
     let attempts = 0;
     
     const poll = async (): Promise<void> => {
       try {
-        const status = await checkResearchStatus(leadId);
+        const status = await checkResearchStatus(contactId);
         console.log('Research status:', status);
         
         if (status.fully_processed) {
@@ -79,33 +79,40 @@ const App: React.FC = () => {
     poll();
   }, [silentRefresh]);
 
-  // Handle new lead detected via real-time subscription
-  const handleNewLead = useCallback(async (payload: any) => {
-    console.log('New lead detected:', payload);
-    const newLeadId = payload.new?.id;
+  // Handle new contact detected via real-time subscription
+  const handleNewContact = useCallback(async (payload: any) => {
+    console.log('New contact detected:', payload);
+    const newContactId = payload.new?.id;
+    const companyId = payload.new?.company_id;
     
-    if (newLeadId) {
-      // Check if it needs research (no person_research_summary)
-      if (!payload.new?.person_research_summary) {
-        console.log('Triggering research for new lead:', newLeadId);
-        setResearchInProgress(true);
-        try {
-          await runResearchForLead(newLeadId);
-          pollForResearchCompletion(newLeadId);
-        } catch (err) {
-          console.error('Error triggering research:', err);
-          setResearchInProgress(false);
-          await silentRefresh();
+    if (newContactId) {
+      console.log('New contact added, triggering research...');
+      setResearchInProgress(true);
+      try {
+        // Trigger both person and company research
+        await runPersonResearch(newContactId);
+        if (companyId) {
+          await runCompanyResearch(companyId);
         }
-      } else {
+        pollForResearchCompletion(newContactId);
+      } catch (err) {
+        console.error('Error triggering research:', err);
+        setResearchInProgress(false);
         await silentRefresh();
       }
     }
   }, [silentRefresh, pollForResearchCompletion]);
 
-  // Handle lead update
-  const handleLeadUpdate = useCallback(async (payload: any) => {
-    console.log('Lead updated:', payload);
+  // Handle contact update
+  const handleContactUpdate = useCallback(async (payload: any) => {
+    console.log('Contact updated:', payload);
+    await silentRefresh();
+  }, [silentRefresh]);
+
+  // Handle person research update (when research completes)
+  const handleResearchUpdate = useCallback(async (payload: any) => {
+    console.log('Person research updated:', payload);
+    setResearchInProgress(false);
     await silentRefresh();
   }, [silentRefresh]);
 
@@ -116,10 +123,16 @@ const App: React.FC = () => {
       isInitialLoad.current = false;
     }
 
-    // Subscribe to real-time changes (may not work if RLS blocks anon key)
-    const channel = subscribeToLeadChanges(
-      handleNewLead,
-      handleLeadUpdate
+    // Subscribe to real-time changes on contacts
+    const contactChannel = subscribeToLeadChanges(
+      handleNewContact,
+      handleContactUpdate
+    );
+
+    // Subscribe to person_research changes to detect when research completes
+    const researchChannel = subscribeToPersonResearchChanges(
+      handleResearchUpdate,
+      handleResearchUpdate
     );
 
     // Poll every 15 seconds as backup - silent refresh (no flickering)
@@ -129,10 +142,11 @@ const App: React.FC = () => {
 
     // Cleanup on unmount
     return () => {
-      unsubscribeFromChanges(channel);
+      unsubscribeFromChanges(contactChannel);
+      unsubscribeFromChanges(researchChannel);
       clearInterval(pollInterval);
     };
-  }, [loadData, silentRefresh, handleNewLead, handleLeadUpdate]);
+  }, [loadData, silentRefresh, handleNewContact, handleContactUpdate, handleResearchUpdate]);
 
   return (
     <div className="min-h-screen bg-slate-50 text-slate-900 font-sans pb-20">

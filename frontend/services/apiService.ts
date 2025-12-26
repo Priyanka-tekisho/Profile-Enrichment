@@ -2,104 +2,77 @@ import { ResearchData } from '../types';
 
 const API_BASE_URL = 'http://127.0.0.1:8000';
 
+// ==================== CONTACT INTERFACES ====================
+
+export interface Contact {
+  id: string;
+  full_name: string;
+  job_title: string;
+  company_id: string;
+  event_type: string;
+  scanned_at: string;
+}
+
+export interface Company {
+  id: string;
+  company_name: string;
+  domain: string;
+  website: string;
+  created_at: string;
+}
+
+export interface ResearchStatus {
+  contact_id: string;
+  company_id: string | null;
+  person_research_complete: boolean;
+  company_research_complete: boolean;
+  fully_processed: boolean;
+}
+
+// ==================== CONTACT RETRIEVAL ====================
+
 /**
- * Get the latest research result from backend
+ * Get the latest contact with full profile data
  */
 export const getLatestResearch = async (): Promise<ResearchData | null> => {
-  const response = await fetch(`${API_BASE_URL}/leads/latest`);
+  const response = await fetch(`${API_BASE_URL}/contacts/latest`);
   if (!response.ok) {
+    if (response.status === 404) {
+      return null;
+    }
     throw new Error('Failed to fetch latest research');
   }
   return response.json();
 };
 
-export interface LeadInput {
-  person_name: string;
-  job_title?: string;
-  company_name: string;
-  website?: string;
-  email?: string;
-}
-
-export interface Lead {
-  id: number;
-  person_name: string;
-  job_title: string;
-  company_name: string;
-  website: string;
-  email: string;
-  person_research_summary: string;
-  company_id: string;
-  updated_at: string;
-}
-
-export interface ResearchStatus {
-  lead_id: number;
-  person_research_complete: boolean;
-  company_linked: boolean;
-  fully_processed: boolean;
-}
-
 /**
- * Get all leads from the backend
+ * Get all contacts
  */
-export const getAllLeads = async (): Promise<Lead[]> => {
-  const response = await fetch(`${API_BASE_URL}/leads`);
+export const getAllContacts = async (): Promise<Contact[]> => {
+  const response = await fetch(`${API_BASE_URL}/contacts`);
   if (!response.ok) {
-    throw new Error('Failed to fetch leads');
+    throw new Error('Failed to fetch contacts');
   }
   const data = await response.json();
-  return data.leads;
+  return data.contacts;
 };
 
 /**
- * Get a specific lead with formatted research data
+ * Get a specific contact with full profile data
  */
-export const getLeadResearch = async (leadId: number): Promise<ResearchData> => {
-  const response = await fetch(`${API_BASE_URL}/leads/${leadId}`);
+export const getContactProfile = async (contactId: string): Promise<ResearchData> => {
+  const response = await fetch(`${API_BASE_URL}/contact/${contactId}`);
   if (!response.ok) {
-    throw new Error('Failed to fetch lead research');
+    throw new Error('Failed to fetch contact profile');
   }
   return response.json();
 };
 
 /**
- * Create a new lead and run research
+ * Check research status for a contact
  */
-export const createLeadAndRunResearch = async (lead: LeadInput): Promise<{ lead_id: number; status: string; message: string }> => {
-  const response = await fetch(`${API_BASE_URL}/leads`, {
-    method: 'POST',
-    headers: {
-      'Content-Type': 'application/json',
-    },
-    body: JSON.stringify(lead),
-  });
-  
-  if (!response.ok) {
-    throw new Error('Failed to create lead');
-  }
-  return response.json();
-};
-
-/**
- * Run research for an existing lead
- */
-export const runResearchForLead = async (leadId: number): Promise<{ status: string; lead_id: number; message: string }> => {
-  const response = await fetch(`${API_BASE_URL}/run-research/${leadId}`, {
-    method: 'POST',
-  });
-  
-  if (!response.ok) {
-    throw new Error('Failed to run research');
-  }
-  return response.json();
-};
-
-/**
- * Check research status for a lead
- */
-export const checkResearchStatus = async (leadId: number): Promise<ResearchStatus> => {
-  const response = await fetch(`${API_BASE_URL}/leads/${leadId}/research-status`);
+export const checkResearchStatus = async (contactId: string): Promise<ResearchStatus> => {
+  const response = await fetch(`${API_BASE_URL}/contact/${contactId}/research-status`);
   
   if (!response.ok) {
     throw new Error('Failed to check research status');
@@ -107,28 +80,97 @@ export const checkResearchStatus = async (leadId: number): Promise<ResearchStatu
   return response.json();
 };
 
+// ==================== PROFILE ENRICHMENT ====================
+
 /**
- * Get unprocessed leads
+ * Run person research for a contact (async - returns immediately)
  */
-export const getUnprocessedLeads = async (): Promise<{ unprocessed_count: number; leads: { id: number }[] }> => {
-  const response = await fetch(`${API_BASE_URL}/leads/unprocessed`);
+export const runPersonResearch = async (contactId: string): Promise<{ status: string; contact_id: string; message: string }> => {
+  const response = await fetch(`${API_BASE_URL}/profile-enrichment/person/${contactId}`, {
+    method: 'POST',
+  });
   
   if (!response.ok) {
-    throw new Error('Failed to get unprocessed leads');
+    throw new Error('Failed to start person research');
   }
   return response.json();
 };
 
 /**
- * Process all unprocessed leads
+ * Run person research synchronously (waits for completion)
  */
-export const processAllUnprocessedLeads = async (): Promise<{ status: string; unprocessed_count: number; message: string }> => {
-  const response = await fetch(`${API_BASE_URL}/leads/process-all`, {
+export const runPersonResearchSync = async (contactId: string): Promise<{
+  success: boolean;
+  contact_id: string;
+  research_summary: string;
+  linkedin_profile: string | null;
+  is_new: boolean;
+}> => {
+  const response = await fetch(`${API_BASE_URL}/profile-enrichment/person/${contactId}/sync`, {
     method: 'POST',
   });
   
   if (!response.ok) {
-    throw new Error('Failed to process unprocessed leads');
+    throw new Error('Failed to run person research');
   }
   return response.json();
+};
+
+/**
+ * Run company research for a company (async - returns immediately)
+ */
+export const runCompanyResearch = async (companyId: string, forceRefresh: boolean = false): Promise<{ status: string; company_id: string; message: string }> => {
+  const url = new URL(`${API_BASE_URL}/profile-enrichment/company/${companyId}`);
+  if (forceRefresh) {
+    url.searchParams.set('force_refresh', 'true');
+  }
+  
+  const response = await fetch(url.toString(), {
+    method: 'POST',
+  });
+  
+  if (!response.ok) {
+    throw new Error('Failed to start company research');
+  }
+  return response.json();
+};
+
+/**
+ * Run company research synchronously (waits for completion)
+ */
+export const runCompanyResearchSync = async (companyId: string, forceRefresh: boolean = false): Promise<{
+  success: boolean;
+  company_id: string;
+  research_summary: string;
+  products_services: string | null;
+  is_new: boolean;
+  was_refreshed: boolean;
+}> => {
+  const url = new URL(`${API_BASE_URL}/profile-enrichment/company/${companyId}/sync`);
+  if (forceRefresh) {
+    url.searchParams.set('force_refresh', 'true');
+  }
+  
+  const response = await fetch(url.toString(), {
+    method: 'POST',
+  });
+  
+  if (!response.ok) {
+    throw new Error('Failed to run company research');
+  }
+  return response.json();
+};
+
+// ==================== COMPANIES ====================
+
+/**
+ * Get all companies
+ */
+export const getAllCompanies = async (): Promise<Company[]> => {
+  const response = await fetch(`${API_BASE_URL}/companies`);
+  if (!response.ok) {
+    throw new Error('Failed to fetch companies');
+  }
+  const data = await response.json();
+  return data.companies;
 };
